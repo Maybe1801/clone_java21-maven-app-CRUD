@@ -232,7 +232,7 @@ class UsuarioFuncionalIT {
                     ExpectedConditions.elementToBeClickable(By.xpath("//div[contains(@class,'modal')]//form//button")));
             botonGuardar.click();
 
-            String mensajeHtml5 = inputEmail.getAttribute("validationMessage");
+            String mensajeHtml5 = inputEmail.getDomProperty("validationMessage");
             boolean modalSigueAbierto = !driver
                     .findElements(By.xpath("//div[contains(@class,'modal')]//input[@name='email']")).isEmpty();
             assertTrue((mensajeHtml5 != null && !mensajeHtml5.isEmpty()) || modalSigueAbierto);
