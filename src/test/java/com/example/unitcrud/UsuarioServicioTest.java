@@ -5,21 +5,30 @@ import com.example.excepcion.EmailDuplicadoException;
 import com.example.excepcion.UsuarioNoEncontradoException;
 import com.example.modelo.Usuario;
 import com.example.servicio.UsuarioServicio;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class UsuarioServicioTest {
@@ -30,43 +39,87 @@ class UsuarioServicioTest {
     @InjectMocks
     private UsuarioServicio usuarioServicio;
 
+    private Map<Long, Usuario> baseDatosFake;
+    private AtomicLong secuenciaId;
+
+    @BeforeEach
+    void setUp() {
+        baseDatosFake = new HashMap<>();
+        secuenciaId = new AtomicLong(1L);
+
+        lenient().when(usuarioDao.save(any(Usuario.class))).thenAnswer(invocacion -> {
+            Usuario u = invocacion.getArgument(0);
+            if (u.getId() == null) {
+                u.setId(secuenciaId.getAndIncrement());
+            }
+            baseDatosFake.put(u.getId(), u);
+            return u;
+        });
+
+        lenient().when(usuarioDao.findById(anyLong())).thenAnswer(invocacion -> {
+            Long id = invocacion.getArgument(0);
+            return Optional.ofNullable(baseDatosFake.get(id));
+        });
+
+        lenient().when(usuarioDao.findByEmail(anyString())).thenAnswer(invocacion -> {
+            String email = invocacion.getArgument(0);
+            return baseDatosFake.values().stream()
+                    .filter(u -> u.getEmail() != null && u.getEmail().equals(email))
+                    .findFirst();
+        });
+
+        lenient().when(usuarioDao.findAll()).thenAnswer(invocacion -> new ArrayList<>(baseDatosFake.values()));
+
+        lenient().when(usuarioDao.deleteById(anyLong())).thenAnswer(invocacion -> {
+            Long id = invocacion.getArgument(0);
+            return baseDatosFake.remove(id) != null;
+        });
+    }
+
+    private void assertUsuarioIgual(Usuario esperado, Usuario actual) {
+        assertAll(
+                () -> assertThat(actual.getId()).isEqualTo(esperado.getId()),
+                () -> assertThat(actual.getNombre()).isEqualTo(esperado.getNombre()),
+                () -> assertThat(actual.getEmail()).isEqualTo(esperado.getEmail()),
+                () -> assertThat(actual.getPassword()).isEqualTo(esperado.getPassword()),
+                () -> assertThat(actual.isActivo()).isEqualTo(esperado.isActivo()));
+    }
+
     @Test
     void crearUsuarioCaminoFeliz() {
-        Usuario guardado = new Usuario(1L, "Ana Lopez", "ana@correo.com", "secreto123", true);
-        when(usuarioDao.findByEmail("ana@correo.com")).thenReturn(Optional.empty());
-        when(usuarioDao.save(any(Usuario.class))).thenReturn(guardado);
-
         Usuario resultado = usuarioServicio.crear("Ana Lopez", "ana@correo.com", "secreto123");
 
-        assertThat(resultado.getId()).isEqualTo(1L);
-        assertThat(resultado.getEmail()).isEqualTo("ana@correo.com");
+        Usuario esperado = new Usuario(1L, "Ana Lopez", "ana@correo.com", "secreto123", true);
+        assertUsuarioIgual(esperado, resultado);
+        assertThat(baseDatosFake).containsKey(1L);
         verify(usuarioDao).save(any(Usuario.class));
     }
 
     @Test
     void crearUsuarioCorreoYaExisteNoFeliz() {
-        Usuario existente = new Usuario(1L, "Ana Lopez", "ana@correo.com", "secreto123", true);
-        when(usuarioDao.findByEmail("ana@correo.com")).thenReturn(Optional.of(existente));
+        usuarioServicio.crear("Ana Lopez", "ana@correo.com", "secreto123");
+        clearInvocations(usuarioDao);
 
         assertThrows(EmailDuplicadoException.class,
                 () -> usuarioServicio.crear("Otra Ana", "ana@correo.com", "clave456"));
 
+        assertThat(baseDatosFake).hasSize(1);
         verify(usuarioDao, never()).save(any(Usuario.class));
     }
 
     @Test
     void borrarUsuarioCaminoFeliz() {
-        when(usuarioDao.deleteById(1L)).thenReturn(true);
+        Usuario creado = usuarioServicio.crear("Ana Lopez", "ana@correo.com", "secreto123");
+        clearInvocations(usuarioDao);
 
-        usuarioServicio.borrar(1L);
+        usuarioServicio.borrar(creado.getId());
 
-        verify(usuarioDao).deleteById(1L);
+        assertThat(baseDatosFake).doesNotContainKey(creado.getId());
+        verify(usuarioDao).deleteById(creado.getId());
     }
 
     @Test
     void borrarUsuarioNoExisteNoFeliz() {
-        when(usuarioDao.deleteById(99L)).thenReturn(false);
-
         assertThrows(UsuarioNoEncontradoException.class, () -> usuarioServicio.borrar(99L));
 
         verify(usuarioDao).deleteById(99L);
@@ -74,20 +127,19 @@ class UsuarioServicioTest {
 
     @Test
     void actualizarPasswordCaminoFeliz() {
-        Usuario existente = new Usuario(1L, "Ana Lopez", "ana@correo.com", "vieja123", true);
-        when(usuarioDao.findById(1L)).thenReturn(Optional.of(existente));
-        when(usuarioDao.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+        Usuario creado = usuarioServicio.crear("Ana Lopez", "ana@correo.com", "vieja123");
+        clearInvocations(usuarioDao);
 
-        Usuario actualizado = usuarioServicio.actualizarPassword(1L, "nueva456");
+        Usuario actualizado = usuarioServicio.actualizarPassword(creado.getId(), "nueva456");
 
-        assertThat(actualizado.getPassword()).isEqualTo("nueva456");
-        verify(usuarioDao).save(existente);
+        Usuario esperado = new Usuario(creado.getId(), "Ana Lopez", "ana@correo.com", "nueva456", true);
+        assertUsuarioIgual(esperado, actualizado);
+        assertThat(baseDatosFake.get(creado.getId()).getPassword()).isEqualTo("nueva456");
+        verify(usuarioDao).save(creado);
     }
 
     @Test
     void actualizarPasswordNoExisteNoFeliz() {
-        when(usuarioDao.findById(99L)).thenReturn(Optional.empty());
-
         assertThrows(UsuarioNoEncontradoException.class, () -> usuarioServicio.actualizarPassword(99L, "nueva456"));
 
         verify(usuarioDao, never()).save(any(Usuario.class));
@@ -95,36 +147,39 @@ class UsuarioServicioTest {
 
     @Test
     void buscarPorEmailCaminoFeliz() {
-        Usuario existente = new Usuario(1L, "Ana Lopez", "ana@correo.com", "secreto123", true);
-        when(usuarioDao.findByEmail("ana@correo.com")).thenReturn(Optional.of(existente));
+        Usuario creado = usuarioServicio.crear("Ana Lopez", "ana@correo.com", "secreto123");
+        clearInvocations(usuarioDao);
 
         Usuario encontrado = usuarioServicio.buscarPorEmail("ana@correo.com");
 
-        assertThat(encontrado.getNombre()).isEqualTo("Ana Lopez");
+        assertUsuarioIgual(creado, encontrado);
         verify(usuarioDao).findByEmail("ana@correo.com");
     }
 
     @Test
     void buscarPorIdCaminoFeliz() {
-        Usuario existente = new Usuario(1L, "Ana Lopez", "ana@correo.com", "secreto123", true);
-        when(usuarioDao.findById(1L)).thenReturn(Optional.of(existente));
+        Usuario creado = usuarioServicio.crear("Ana Lopez", "ana@correo.com", "secreto123");
+        clearInvocations(usuarioDao);
 
-        Usuario encontrado = usuarioServicio.buscarPorId(1L);
+        Usuario encontrado = usuarioServicio.buscarPorId(creado.getId());
 
-        assertThat(encontrado.getId()).isEqualTo(1L);
-        verify(usuarioDao).findById(1L);
+        assertUsuarioIgual(creado, encontrado);
+        verify(usuarioDao).findById(creado.getId());
     }
 
     @Test
     void buscarTodosCaminoFeliz() {
-        List<Usuario> lista = List.of(
-                new Usuario(1L, "Ana Lopez", "ana@correo.com", "secreto123", true),
-                new Usuario(2L, "Luis Perez", "luis@correo.com", "clave789", true));
-        when(usuarioDao.findAll()).thenReturn(lista);
+        Usuario u1 = usuarioServicio.crear("Ana Lopez", "ana@correo.com", "secreto123");
+        Usuario u2 = usuarioServicio.crear("Luis Perez", "luis@correo.com", "clave789");
+        List<Usuario> esperados = List.of(u1, u2);
+        clearInvocations(usuarioDao);
 
         List<Usuario> resultado = usuarioServicio.buscarTodos();
 
-        assertThat(resultado).hasSize(2);
+        assertThat(resultado).hasSize(esperados.size());
+        for (int i = 0; i < esperados.size(); i++) {
+            assertUsuarioIgual(esperados.get(i), resultado.get(i));
+        }
         verify(usuarioDao).findAll();
     }
 }
