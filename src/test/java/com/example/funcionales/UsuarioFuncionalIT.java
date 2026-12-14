@@ -194,6 +194,9 @@ class UsuarioFuncionalIT {
             WebElement inputNombre = wait.until(
                     ExpectedConditions.visibilityOfElementLocated(
                             By.xpath("//div[contains(@class,'modal')]//input[@name='name']")));
+            wait.until(d -> email.equals(
+                    d.findElement(By.xpath("//div[contains(@class,'modal')]//input[@name='email']"))
+                            .getDomProperty("value")));
             limpiarYEnviarTexto(inputNombre, "Pedro Editado");
 
             WebElement botonGuardar = wait.until(
@@ -202,7 +205,7 @@ class UsuarioFuncionalIT {
 
             wait.until(ExpectedConditions.visibilityOfElementLocated(
                     By.xpath(
-                            "//div[contains(@class,'modal')]//*[contains(@class,'message') or contains(., 'updated') or contains(., 'Successfully')]")));
+                            "//div[contains(@class,'modal')]//div[contains(@class,'success') and contains(@class,'message')]")));
             cerrarModalSiEstaAbierto();
 
             WebElement celdaActualizada = wait.until(
@@ -226,6 +229,7 @@ class UsuarioFuncionalIT {
             WebElement inputEmail = wait.until(
                     ExpectedConditions.visibilityOfElementLocated(
                             By.xpath("//div[contains(@class,'modal')]//input[@name='email']")));
+            wait.until(d -> email.equals(inputEmail.getDomProperty("value")));
             limpiarYEnviarTexto(inputEmail, "correo-sin-arroba");
 
             WebElement botonGuardar = wait.until(
